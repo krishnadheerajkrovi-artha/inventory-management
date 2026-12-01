@@ -11,6 +11,7 @@
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">{{ t('inventory.stockLevels') }} ({{ filteredItems.length }} {{ t('inventory.skus') }})</h3>
+          <div class="header-actions">
           <div class="search-box">
             <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
               <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd" />
@@ -32,7 +33,21 @@
               </svg>
             </button>
           </div>
+          <button
+            type="button"
+            class="export-btn"
+            :disabled="filteredItems.length === 0"
+            :title="t('inventory.exportCsvTitle')"
+            @click="exportCsv"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+            {{ t('inventory.exportCsv') }}
+          </button>
+          </div>
         </div>
+        <div v-if="exportError" class="export-error" role="alert">{{ exportError }}</div>
         <div class="table-container">
           <table>
             <thead>
@@ -88,6 +103,7 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { api } from '../api'
 import { useFilters } from '../composables/useFilters'
 import { useI18n } from '../composables/useI18n'
+import { buildCsv, downloadCsv } from '../utils/csv'
 import InventoryDetailModal from '../components/InventoryDetailModal.vue'
 
 export default {
@@ -106,6 +122,7 @@ export default {
     const error = ref(null)
     const items = ref([])
     const searchQuery = ref('')
+    const exportError = ref(null)
 
     // Modal state
     const showItemModal = ref(false)
@@ -201,6 +218,48 @@ export default {
       showItemModal.value = true
     }
 
+    // Local date (not UTC) so the filename matches the user's calendar day
+    const todayStamp = () => {
+      const d = new Date()
+      const pad = (n) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    }
+
+    // Exports exactly the rows shown in the table (search + sort applied)
+    const exportCsv = () => {
+      exportError.value = null
+      try {
+        const code = currentCurrency.value
+        const headers = [
+          t('inventory.table.sku'),
+          t('inventory.table.itemName'),
+          t('inventory.table.category'),
+          t('inventory.table.quantityOnHand'),
+          t('inventory.table.reorderPoint'),
+          `${t('inventory.table.unitCost')} (${code})`,
+          `${t('inventory.table.totalValue')} (${code})`,
+          t('inventory.table.location'),
+          t('inventory.table.status')
+        ]
+        // Money as raw 2-decimal numbers: no symbol or separators, so spreadsheets parse them
+        const rows = filteredItems.value.map(item => [
+          item.sku,
+          translateProductName(item.name),
+          translateCategory(item.category),
+          item.quantity_on_hand,
+          item.reorder_point,
+          item.unit_cost.toFixed(2),
+          (item.quantity_on_hand * item.unit_cost).toFixed(2),
+          translateWarehouse(item.location),
+          getStockStatus(item)
+        ])
+        downloadCsv(`inventory-${todayStamp()}.csv`, buildCsv(headers, rows))
+      } catch (err) {
+        console.error('CSV export failed:', err)
+        exportError.value = t('inventory.exportFailed')
+      }
+    }
+
     onMounted(loadInventory)
 
     return {
@@ -210,6 +269,8 @@ export default {
       items,
       searchQuery,
       filteredItems,
+      exportCsv,
+      exportError,
       getStockStatus,
       getStockStatusClass,
       translateCategory,
@@ -252,6 +313,56 @@ export default {
   font-weight: 600;
   color: #0f172a;
   margin: 0;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: white;
+  color: #0f172a;
+  font-size: 0.875rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.export-btn svg {
+  width: 16px;
+  height: 16px;
+  color: #64748b;
+}
+
+.export-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.export-btn:focus-visible {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+}
+
+.export-btn:disabled {
+  background: #f1f5f9;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.export-error {
+  padding: 0.5rem 1.5rem;
+  font-size: 0.875rem;
+  color: #ef4444;
 }
 
 .search-box {
